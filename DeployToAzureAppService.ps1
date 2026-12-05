@@ -157,12 +157,22 @@ function Update-BlazorAppSettings {
   if ($script:InputParameters.ContainsKey("GoogleClientSecret")) { $settings["GoogleOAuth"]["ClientSecret"] = $GoogleClientSecret }
   if ($script:InputParameters.ContainsKey("GoogleRedirectUri")) { $settings["GoogleOAuth"]["RedirectUri"] = $GoogleRedirectUri }
 
-  if ($GoogleCalendarIds.Count -gt 0) {
+  if ($script:InputParameters.ContainsKey("GoogleCalendarIds")) {
     $settings["GoogleOAuth"]["CalendarIds"] = $GoogleCalendarIds
   }
 
-  if (-not [string]::IsNullOrWhiteSpace($GoogleCalendarNamesJson)) {
-    $settings["GoogleOAuth"]["CalendarNames"] = $GoogleCalendarNamesJson | ConvertFrom-Json -AsHashtable
+  if ($script:InputParameters.ContainsKey("GoogleCalendarNamesJson")) {
+    try {
+      $calendarNames = ConvertFrom-Json -InputObject $GoogleCalendarNamesJson -AsHashtable -ErrorAction Stop
+    }
+    catch {
+      throw "GoogleCalendarNamesJson must be a JSON object mapping calendar IDs to names."
+    }
+    if ($calendarNames -isnot [System.Collections.IDictionary] -or
+        @($calendarNames.Values | Where-Object { $_ -isnot [string] }).Count -gt 0) {
+      throw "GoogleCalendarNamesJson must be a JSON object mapping calendar IDs to names."
+    }
+    $settings["GoogleOAuth"]["CalendarNames"] = $calendarNames
   }
 
   $settings | ConvertTo-Json -Depth 12 | Set-Content -Path $script:BlazorAppSettingsPath -Encoding UTF8

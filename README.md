@@ -165,6 +165,18 @@ This repository now supports a single deployable app (`FamilyDashboard.Api`) sui
 3. Keep SmartThings tokens server-side only; no token values are required in `FamilyDashboard.Blazor/wwwroot/appsettings.json`.
 4. Ensure HTTPS is enabled (required for secure auth cookies).
 
+To configure the calendars shown by `DeployToAzureAppService.ps1`, pass the complete list of IDs and a JSON object mapping IDs to display names:
+
+```powershell
+.\DeployToAzureAppService.ps1 -SubscriptionId "<subscription-id>" -WebAppName "<app-name>" `
+  -GoogleCalendarIds @("family@example.com", "school@example.com") `
+  -GoogleCalendarNamesJson '{"family@example.com":"Family","school@example.com":"School"}'
+```
+
+The supplied list and names replace the corresponding local client configuration; previously configured calendars not in the list are removed from the calendar settings. Pass `-GoogleCalendarIds @()` to show no calendars and `-GoogleCalendarNamesJson '{}'` to clear custom names. If a parameter is omitted, its local `wwwroot/appsettings.json` value is used. Existing visibility and color preferences for retained calendars are preserved.
+
+The published app is cached for offline use. After deployment, close all open dashboard tabs or app windows and reopen the dashboard so the new service worker and calendar configuration can activate. The script does not read client calendar settings from Azure App Service settings.
+
 For container-based Azure hosting, build from `FamilyDashboard.Api/Dockerfile` and deploy the image to Azure Container Apps or Azure App Service for Containers.
 
 ## Browser Support

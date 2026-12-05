@@ -322,7 +322,14 @@
             {
                 _calendarPreferences = serverPreferences;
             }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading preferences from server: {ex.Message}");
+        }
 
+        try
+        {
             var preferencesChanged = false;
 
             // Initialize any missing calendars and keep display names aligned with appsettings labels
@@ -392,7 +399,7 @@
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Error loading preferences from server: {ex.Message}");
+            Console.WriteLine($"Error synchronizing calendar preferences: {ex.Message}");
         }
     }
 
