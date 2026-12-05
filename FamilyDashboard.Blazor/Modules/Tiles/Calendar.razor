@@ -363,7 +363,7 @@
                         preferencesChanged = true;
                     }
 
-                    if (string.IsNullOrWhiteSpace(existing.CalendarId))
+                    if (existing.CalendarId != calId)
                     {
                         existing.CalendarId = calId;
                         preferencesChanged = true;
