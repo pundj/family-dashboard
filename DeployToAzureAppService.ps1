@@ -157,12 +157,22 @@ function Update-BlazorAppSettings {
   if ($script:InputParameters.ContainsKey("GoogleClientSecret")) { $settings["GoogleOAuth"]["ClientSecret"] = $GoogleClientSecret }
   if ($script:InputParameters.ContainsKey("GoogleRedirectUri")) { $settings["GoogleOAuth"]["RedirectUri"] = $GoogleRedirectUri }
 
-  if ($GoogleCalendarIds.Count -gt 0) {
+  if ($script:InputParameters.ContainsKey("GoogleCalendarIds")) {
     $settings["GoogleOAuth"]["CalendarIds"] = $GoogleCalendarIds
   }
 
-  if (-not [string]::IsNullOrWhiteSpace($GoogleCalendarNamesJson)) {
-    $settings["GoogleOAuth"]["CalendarNames"] = $GoogleCalendarNamesJson | ConvertFrom-Json -AsHashtable
+  if ($script:InputParameters.ContainsKey("GoogleCalendarNamesJson")) {
+    try {
+      $calendarNames = ConvertFrom-Json -InputObject $GoogleCalendarNamesJson -AsHashtable -ErrorAction Stop
+    }
+    catch {
+      throw "GoogleCalendarNamesJson must be a JSON object mapping calendar IDs to names."
+    }
+    if ($calendarNames -isnot [System.Collections.IDictionary] -or
+        @($calendarNames.Values | Where-Object { $_ -isnot [string] }).Count -gt 0) {
+      throw "GoogleCalendarNamesJson must be a JSON object mapping calendar IDs to names."
+    }
+    $settings["GoogleOAuth"]["CalendarNames"] = $calendarNames
   }
 
   $settings | ConvertTo-Json -Depth 12 | Set-Content -Path $script:BlazorAppSettingsPath -Encoding UTF8
@@ -337,13 +347,10 @@ function Apply-IpAccessRestrictions {
 }
 
 try {
-  # 1) Update client appsettings before publish
-  Update-BlazorAppSettings
-
-  # 2) Azure context/subscription
+  # 1) Azure context/subscription
   Ensure-AzContext -SubscriptionId $SubscriptionId -TenantId $TenantId
 
-  # 3) Infra
+  # 2) Infra
   az group create --name $ResourceGroup --location $Location
   if ($LASTEXITCODE -ne 0) { throw "Failed to create or validate resource group '$ResourceGroup'." }
 
@@ -373,7 +380,7 @@ try {
     --resource-group $ResourceGroup
   if ($LASTEXITCODE -ne 0) { throw "Web app '$WebAppName' was not found after creation." }
 
-  # 4) Build/publish API (hosted Blazor app entrypoint)
+  # 3) Build/publish API (hosted Blazor app entrypoint)
   if (-not (Test-Path $script:ApiProjectPath)) {
     throw "API project was not found at '$script:ApiProjectPath'."
   }
@@ -382,10 +389,15 @@ try {
     Remove-Item $script:PublishDirectory -Recurse -Force
   }
 
+  dotnet clean $script:ApiProjectPath -c Release
+  if ($LASTEXITCODE -ne 0) { throw "dotnet clean failed." }
+
+  Update-BlazorAppSettings
+
   dotnet publish $script:ApiProjectPath -c Release -o $script:PublishDirectory
   if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed." }
 
-  # 5) Zip deploy
+  # 4) Zip deploy
   if (-not (Test-Path $script:ArtifactsDirectory)) {
     New-Item -Path $script:ArtifactsDirectory -ItemType Directory | Out-Null
   }
@@ -405,14 +417,14 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "Web app deployment failed for '$WebAppName'." }
   $script:DeploymentSucceeded = $true
 
-  # 6) Ensure Linux startup command points to the deployed API assembly
+  # 5) Ensure Linux startup command points to the deployed API assembly
   az webapp config set `
     --resource-group $ResourceGroup `
     --name $WebAppName `
     --startup-file "dotnet FamilyDashboard.Api.dll"
   if ($LASTEXITCODE -ne 0) { throw "Failed to set startup command for '$WebAppName'." }
 
-  # 7) API app settings from script parameters
+  # 6) API app settings from script parameters
   $apiSettings = @(
     "ASPNETCORE_ENVIRONMENT=$AspNetCoreEnvironment",
     "ConnectionStrings__DefaultConnection=$ApiConnectionString",
@@ -436,7 +448,7 @@ try {
     --setting-names WEBSITE_RUN_FROM_PACKAGE
   if ($LASTEXITCODE -ne 0) { throw "Failed to remove WEBSITE_RUN_FROM_PACKAGE setting for '$WebAppName'." }
 
-  # 8) Optional: lock down app access by IP allow-list
+  # 7) Optional: lock down app access by IP allow-list
   Apply-IpAccessRestrictions `
     -ResourceGroup $ResourceGroup `
     -WebAppName $WebAppName `
