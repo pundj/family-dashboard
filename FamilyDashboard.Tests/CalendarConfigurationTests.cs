@@ -52,12 +52,14 @@ public class CalendarConfigurationTests
     [Fact]
     public async Task ConfiguredCalendarsRemainAvailableWhenPreferencesCannotBeLoaded()
     {
-        var calendar = CreateCalendar(new PreferencesHandler(null), ["new"], new() { ["new"] = "New" });
+        var handler = new PreferencesHandler(null);
+        var calendar = CreateCalendar(handler, ["new"], new() { ["new"] = "New" });
 
         await LoadPreferences(calendar);
 
         Assert.Single(GetPreferences(calendar).Calendars);
         Assert.Equal("New", GetPreferences(calendar).Calendars["new"].DisplayName);
+        Assert.True(handler.Saved is null);
     }
 
     private static Calendar CreateCalendar(PreferencesHandler handler, List<string> ids, Dictionary<string, string> names)

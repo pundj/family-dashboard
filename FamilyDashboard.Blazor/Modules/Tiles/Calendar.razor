@@ -315,9 +315,11 @@
 
     private async Task LoadPreferencesAsync()
     {
+        var preferencesLoaded = false;
         try
         {
             var serverPreferences = await HttpClient.GetFromJsonAsync<CalendarPreferences>("api/calendar/preferences");
+            preferencesLoaded = true;
             if (serverPreferences != null)
             {
                 _calendarPreferences = serverPreferences;
@@ -392,7 +394,7 @@
                 preferencesChanged = true;
             }
 
-            if (preferencesChanged)
+            if (preferencesChanged && preferencesLoaded)
             {
                 await SavePreferencesAsync();
             }
