@@ -315,14 +315,23 @@
 
     private async Task LoadPreferencesAsync()
     {
+        var preferencesLoaded = false;
         try
         {
             var serverPreferences = await HttpClient.GetFromJsonAsync<CalendarPreferences>("api/calendar/preferences");
+            preferencesLoaded = true;
             if (serverPreferences != null)
             {
                 _calendarPreferences = serverPreferences;
             }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading preferences from server: {ex.Message}");
+        }
 
+        try
+        {
             var preferencesChanged = false;
 
             // Initialize any missing calendars and keep display names aligned with appsettings labels
@@ -356,7 +365,7 @@
                         preferencesChanged = true;
                     }
 
-                    if (string.IsNullOrWhiteSpace(existing.CalendarId))
+                    if (existing.CalendarId != calId)
                     {
                         existing.CalendarId = calId;
                         preferencesChanged = true;
@@ -385,14 +394,14 @@
                 preferencesChanged = true;
             }
 
-            if (preferencesChanged)
+            if (preferencesChanged && preferencesLoaded)
             {
                 await SavePreferencesAsync();
             }
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Error loading preferences from server: {ex.Message}");
+            Console.WriteLine($"Error synchronizing calendar preferences: {ex.Message}");
         }
     }
 
