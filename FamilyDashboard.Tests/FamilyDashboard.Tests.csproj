@@ -9,6 +9,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+	<PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
 	<ProjectReference Include="..\FamilyDashboard.Blazor\FamilyDashboard.Blazor.csproj" />
 	<ProjectReference Include="..\FamilyDashboard.Api\FamilyDashboard.Api.csproj" />
   </ItemGroup>

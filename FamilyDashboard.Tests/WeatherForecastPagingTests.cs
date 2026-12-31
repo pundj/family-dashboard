@@ -19,12 +19,12 @@ public class WeatherForecastPagingTests
     }
 
     [Fact]
-    public void PagingMovesInSixHourChunks()
+    public void PagingMovesInPageSizeChunks()
     {
-        Assert.Equal(6, WeatherForecastPaging.GetNextStartIndex(0, 10));
+        Assert.Equal(5, WeatherForecastPaging.GetNextStartIndex(0, 10));
         Assert.Equal(0, WeatherForecastPaging.GetPreviousStartIndex(0, 10));
-        Assert.Equal(6, WeatherForecastPaging.GetPreviousStartIndex(12, 10));
+        Assert.Equal(5, WeatherForecastPaging.GetPreviousStartIndex(10, 10));
         Assert.True(WeatherForecastPaging.CanGoNext(0, 10));
-        Assert.True(WeatherForecastPaging.CanGoPrevious(6));
+        Assert.True(WeatherForecastPaging.CanGoPrevious(5));
     }
 }

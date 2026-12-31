@@ -1,0 +1,315 @@
+@using FamilyDashboard.Blazor.Models.Homework
+@inject HttpClient Http
+@implements IAsyncDisposable
+
+<div class="border m-1 p-3 mt-2">
+    @if (_error is not null) { <div class="alert alert-danger">@_error</div> }
+
+    @if (_step == Step.List)
+    {
+        <h3 class="h5">Manage children</h3>
+        <button class="btn btn-primary mb-2" @onclick="NewChild">Add child</button>
+        @foreach (var c in _children)
+        {
+            <div class="border p-2 mb-2">
+                <strong>@c.Name</strong> · @c.DailyBudgetMinutes min per day
+                @if (c.IsDraft)
+                {
+                    <span class="ms-2 text-warning">draft</span>
+                }
+                @foreach (var t in c.Tags)
+                {
+                    <span class="ms-2">@t.Uid (@(t.IsActive ? "active" : "retired"))</span>
+                }
+                @if (!c.IsDraft)
+                {
+                    <button class="btn btn-sm" @onclick="() => BeginEdit(c)">Edit</button>
+                }
+                @if (c.Tags.FirstOrDefault(t => t.IsActive) is { } active)
+                {
+                    <button class="btn btn-sm" @onclick="() => BeginReplace(c, active.Id)">Replace lost card</button>
+                }
+                else
+                {
+                    <button class="btn btn-sm" @onclick="() => BeginReplace(c, null)">Register card</button>
+                }
+                @if (_confirmRemove == c.Id)
+                {
+                    <span>Remove @c.Name? Homework history will be kept.</span>
+                    <button class="btn btn-sm btn-danger" @onclick="() => RemoveAsync(c.Id)">Remove</button>
+                    <button class="btn btn-sm" @onclick="() => _confirmRemove = null">Keep</button>
+                }
+                else
+                {
+                    <button class="btn btn-sm btn-outline-danger" @onclick="() => _confirmRemove = c.Id">Remove</button>
+                }
+            </div>
+        }
+        <button class="btn btn-link" @onclick="OnClose">Done</button>
+    }
+    else if (_step == Step.Details)
+    {
+        <h3 class="h5">1. Child</h3>
+        <label class="form-label">Name <input class="form-control" maxlength="64" @bind="_name" /></label>
+        <label class="form-label">Color (optional) <input class="form-control form-control-color" type="color" @bind="_color" /></label>
+        <label class="form-label">Avatar (optional)
+            <select class="form-select" @bind="_avatar">
+                <option value="">None</option>
+                <option value="fa-cat">Cat</option>
+                <option value="fa-rocket">Rocket</option>
+                <option value="fa-star">Star</option>
+            </select>
+        </label>
+        <button class="btn btn-primary" disabled="@string.IsNullOrWhiteSpace(_name)" @onclick="() => _step = Step.Budget">Next</button>
+        <button class="btn btn-link" @onclick="CancelAsync">Cancel</button>
+    }
+    else if (_step == Step.Budget)
+    {
+        <h3 class="h5">2. Daily homework budget</h3>
+        <input class="form-control" type="number" min="1" max="1440" aria-label="Minutes per day" @bind="_budget" />
+        <button class="btn" @onclick="() => _step = Step.Details">Back</button>
+        @if (_editing)
+        {
+            <button class="btn btn-primary" @onclick="SaveEditAsync">Save changes</button>
+        }
+        else
+        {
+            <button class="btn btn-primary" @onclick="CreateAndStartAsync">Next: register card</button>
+        }
+        <button class="btn btn-link" @onclick="CancelAsync">Cancel</button>
+    }
+    else if (_step == Step.Card)
+    {
+        @if (_confirmReplace is not null)
+        {
+            <p>The lost card will stop working now. Continue to register a replacement?</p>
+            <button class="btn btn-warning" @onclick="ConfirmReplaceAsync">Deactivate old card</button>
+        }
+        else
+        {
+            @switch (_reg?.Stage)
+            {
+                case "Waiting":
+                    <h3 class="h5">3. Tap the new card now</h3>
+                    <p>@_secondsLeft s left</p>
+                    <button class="btn btn-outline-secondary" @onclick="SimulateNewCardAsync">Simulate new card</button>
+                    break;
+                case "Verifying":
+                    <h3 class="h5">4. Test the card</h3>
+                    <p>Captured @_reg!.Uid. Tap the same card again. @_secondsLeft s left</p>
+                    <button class="btn btn-outline-secondary" @onclick="() => SimulateUidAsync(_reg!.Uid!)">Simulate test tap</button>
+                    break;
+                case "Verified":
+                    <h3 class="h5">4. Card works</h3>
+                    <p>@_name · @_budget min per day · @_reg!.Uid</p>
+                    <button class="btn btn-success" @onclick="SaveCardAsync">Confirm and save</button>
+                    break;
+                case "Expired":
+                    <p>The 30-second window timed out.</p>
+                    @if (_reg!.Uid is null)
+                    {
+                        <button class="btn btn-primary" @onclick="() => StartCaptureAsync(null)">Try again</button>
+                    }
+                    else
+                    {
+                        <button class="btn btn-primary" @onclick="RetryTestAsync">Test the same card again</button>
+                        <button class="btn" @onclick="() => StartCaptureAsync(null)">Use a different card</button>
+                    }
+                    break;
+            }
+            @if (_reg?.Error is not null) { <div class="alert alert-warning">@_reg.Error</div> }
+        }
+        <button class="btn btn-link" @onclick="CancelAsync">Cancel</button>
+    }
+</div>
+
+@code {
+    [Parameter] public EventCallback OnChanged { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private enum Step { List, Details, Budget, Card }
+    private Step _step = Step.List;
+    private List<ChildAdminDto> _children = [];
+    private EnrollmentDto? _reg;
+    private int? _childId, _confirmRemove, _confirmReplace;
+    private bool _editing, _disposed, _busy;
+    private string _name = "", _color = "#3788d8", _avatar = "";
+    private int _budget = 60;
+    private string? _error;
+    private readonly CancellationTokenSource _cts = new();
+
+    private int _secondsLeft => _reg is null ? 0 :
+        Math.Max(0, (int)Math.Ceiling((_reg.ExpiresUtc.ToUniversalTime() - DateTime.UtcNow).TotalSeconds));
+
+    private string ChildUrl => $"api/homework/children/{_childId}";
+    private object Input => new {
+        Name = _name, Color = _color,
+        Avatar = string.IsNullOrEmpty(_avatar) ? null : _avatar,
+        DailyBudgetMinutes = _budget
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        _ = TickAsync();
+    }
+
+    private async Task LoadAsync() =>
+        _children = await Http.GetFromJsonAsync<List<ChildAdminDto>>("api/homework/children") ?? [];
+
+    private void Fill(ChildAdminDto c)
+    {
+        _childId = c.Id; _name = c.Name; _color = c.Color;
+        _avatar = c.Avatar ?? ""; _budget = c.DailyBudgetMinutes;
+        _error = null; _reg = null; _confirmReplace = null;
+    }
+
+    private void NewChild()
+    {
+        _childId = null; _name = ""; _color = "#3788d8"; _avatar = ""; _budget = 60;
+        _editing = false; _error = null; _reg = null; _confirmReplace = null;
+        _step = Step.Details;
+    }
+
+    private void BeginEdit(ChildAdminDto c) { Fill(c); _editing = true; _step = Step.Details; }
+
+    private async Task CreateAndStartAsync()
+    {
+        var r = await Http.PostAsJsonAsync("api/homework/children", Input);
+        if (!await CheckAsync(r)) return;
+        _childId = (await r.Content.ReadFromJsonAsync<ChildResultDto>())!.ChildId;
+        _step = Step.Card;
+        await StartCaptureAsync(null);
+    }
+
+    private async Task SaveEditAsync()
+    {
+        if (await CheckAsync(await Http.PutAsJsonAsync(ChildUrl, Input)))
+            await FinishAsync();
+    }
+
+    private async Task BeginReplace(ChildAdminDto c, int? oldTagId)
+    {
+        Fill(c); _editing = false; _step = Step.Card;
+        if (oldTagId is not null) _confirmReplace = oldTagId;
+        else await StartCaptureAsync(null);
+    }
+
+    private async Task ConfirmReplaceAsync()
+    {
+        var old = _confirmReplace;
+        _confirmReplace = null;
+        await StartCaptureAsync(old);
+    }
+
+    private async Task StartCaptureAsync(int? replaceTagId)
+    {
+        var r = await Http.PostAsJsonAsync($"{ChildUrl}/register-tag", new { ReplaceTagId = replaceTagId });
+        if (await CheckAsync(r)) await RefreshRegistrationAsync();
+        await OnChanged.InvokeAsync();
+    }
+
+    public async Task RefreshRegistrationAsync()
+    {
+        if (_disposed || _busy || _childId is null || _step != Step.Card) return;
+        var r = await Http.GetAsync($"{ChildUrl}/register-tag");
+        if (_disposed || _step != Step.Card) return;
+        if (r.IsSuccessStatusCode)
+            _reg = await r.Content.ReadFromJsonAsync<EnrollmentDto>();
+        if (!_disposed)
+            await InvokeAsync(StateHasChanged);
+    }
+
+    private Task SimulateNewCardAsync() =>
+        SimulateUidAsync("SIM" + Guid.NewGuid().ToString("N")[..10].ToUpperInvariant());
+
+    private async Task SimulateUidAsync(string uid)
+    {
+        _busy = true;
+        try
+        {
+            var r = await Http.PostAsJsonAsync("api/homework/simulate-tap", new { Uid = uid });
+            await CheckAsync(r);
+        }
+        finally { _busy = false; }
+        await RefreshRegistrationAsync();
+    }
+
+    private async Task RetryTestAsync()
+    {
+        if (await CheckAsync(await Http.PostAsJsonAsync($"{ChildUrl}/register-tag/test", new { })))
+            await RefreshRegistrationAsync();
+    }
+
+    private async Task SaveCardAsync()
+    {
+        _busy = true;
+        try
+        {
+            if (await CheckAsync(await Http.PostAsJsonAsync($"{ChildUrl}/register-tag/save", new { })))
+                await FinishAsync();
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task CancelAsync()
+    {
+        if (_childId is not null && _step == Step.Card)
+            await CheckAsync(await Http.DeleteAsync($"{ChildUrl}/register-tag"));
+        await FinishAsync();
+    }
+
+    private async Task RemoveAsync(int id)
+    {
+        if (await CheckAsync(await Http.DeleteAsync($"api/homework/children/{id}")))
+        {
+            _confirmRemove = null;
+            await FinishAsync();
+        }
+    }
+
+    private async Task FinishAsync()
+    {
+        _step = Step.List; _childId = null; _reg = null; _confirmReplace = null;
+        await LoadAsync();
+        await OnChanged.InvokeAsync();
+    }
+
+    private async Task<bool> CheckAsync(HttpResponseMessage r)
+    {
+        _error = null;
+        if (r.IsSuccessStatusCode) return true;
+        if (r.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            _error = "Sign in as a parent to manage children.";
+        else
+        {
+            try { _error = (await r.Content.ReadFromJsonAsync<ChildResultDto>())?.Error; }
+            catch { _error = null; }
+            _error ??= "The request failed. Try again.";
+        }
+        return false;
+    }
+
+    private async Task TickAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_cts.Token))
+                if (!_disposed && !_busy && _step == Step.Card) await RefreshRegistrationAsync();
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _cts.Cancel();
+        _cts.Dispose();
+        if (_childId is not null && _step == Step.Card)
+        {
+            try { await Http.DeleteAsync($"{ChildUrl}/register-tag"); } catch { }
+        }
+    }
+}

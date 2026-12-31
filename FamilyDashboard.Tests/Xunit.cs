@@ -89,19 +89,12 @@ public static class TestRunner
                 continue;
             }
 
-            var instance = Activator.CreateInstance(type);
-            if (instance is null)
-            {
-                failures.Add($"{type.FullName}: could not create test instance.");
-                continue;
-            }
-
             foreach (var method in testMethods)
             {
                 var fact = method.GetCustomAttribute<FactAttribute>();
                 if (fact is not null)
                 {
-                    await InvokeTestMethodAsync(instance, method, Array.Empty<object?>(), failures).ConfigureAwait(false);
+                    await RunIsolatedAsync(type, method, Array.Empty<object?>(), failures).ConfigureAwait(false);
                     continue;
                 }
 
@@ -114,7 +107,7 @@ public static class TestRunner
 
                 foreach (var data in inlineData)
                 {
-                    await InvokeTestMethodAsync(instance, method, data.Data, failures).ConfigureAwait(false);
+                    await RunIsolatedAsync(type, method, data.Data, failures).ConfigureAwait(false);
                 }
             }
         }
@@ -131,6 +124,33 @@ public static class TestRunner
 
         Console.WriteLine("All tests passed.");
         return 0;
+    }
+
+    private static async Task RunIsolatedAsync(Type type, MethodInfo method, object?[] arguments, List<string> failures)
+    {
+        var instance = Activator.CreateInstance(type);
+        if (instance is null)
+        {
+            failures.Add($"{type.FullName}: could not create test instance.");
+            return;
+        }
+
+        try
+        {
+            await InvokeTestMethodAsync(instance, method, arguments, failures).ConfigureAwait(false);
+        }
+        finally
+        {
+            switch (instance)
+            {
+                case IAsyncDisposable asyncDisposable:
+                    await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+                    break;
+                case IDisposable disposable:
+                    disposable.Dispose();
+                    break;
+            }
+        }
     }
 
     private static async Task InvokeTestMethodAsync(object instance, MethodInfo method, object?[] arguments, List<string> failures)

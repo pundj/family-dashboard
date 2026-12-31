@@ -51,6 +51,8 @@ builder.Services.ConfigureApplicationCookie(options =>
     options.Cookie.SameSite = SameSiteMode.Strict;
     options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
     options.SlidingExpiration = true;
+    options.Events.OnRedirectToLogin = ctx => { ctx.Response.StatusCode = StatusCodes.Status401Unauthorized; return Task.CompletedTask; };
+    options.Events.OnRedirectToAccessDenied = ctx => { ctx.Response.StatusCode = StatusCodes.Status403Forbidden; return Task.CompletedTask; };
 });
 
 builder.Services.AddAuthorization();
@@ -59,6 +61,10 @@ builder.Services.Configure<SmartThingsOptions>(builder.Configuration.GetSection(
 builder.Services.AddScoped<ISmartThingsCredentialStore, SmartThingsCredentialStore>();
 builder.Services.AddScoped<ISmartThingsProxyService, SmartThingsProxyService>();
 builder.Services.AddScoped<IWeatherProxyService, WeatherProxyService>();
+builder.Services.AddSingleton<IHomeworkClock, SystemHomeworkClock>();
+builder.Services.AddSingleton<NfcEnrollmentState>();
+builder.Services.AddScoped<HomeworkService>();
+builder.Services.AddScoped<IHomeworkService>(sp => sp.GetRequiredService<HomeworkService>());
 
 var app = builder.Build();
 
@@ -73,6 +79,65 @@ using (var scope = app.Services.CreateScope())
             PreferencesJson TEXT NOT NULL,
             UpdatedUtc TEXT NOT NULL
         );");
+
+    dbContext.Database.ExecuteSqlRaw(@"
+        CREATE TABLE IF NOT EXISTS HomeworkChildren (
+            Id INTEGER NOT NULL CONSTRAINT PK_HomeworkChildren PRIMARY KEY AUTOINCREMENT,
+            Name TEXT NOT NULL,
+            Color TEXT NOT NULL,
+            Avatar TEXT NULL,
+            DailyBudgetMinutes INTEGER NOT NULL,
+            SortOrder INTEGER NOT NULL,
+            IsActive INTEGER NOT NULL,
+            IsDraft INTEGER NOT NULL,
+            DeletedUtc TEXT NULL
+        );
+        CREATE TABLE IF NOT EXISTS NfcTags (
+            Id INTEGER NOT NULL CONSTRAINT PK_NfcTags PRIMARY KEY AUTOINCREMENT,
+            Uid TEXT NOT NULL,
+            ChildId INTEGER NULL,
+            Role INTEGER NOT NULL,
+            Label TEXT NULL,
+            IsActive INTEGER NOT NULL,
+            LastTapUtc TEXT NULL,
+            CONSTRAINT FK_NfcTags_HomeworkChildren_ChildId FOREIGN KEY (ChildId)
+                REFERENCES HomeworkChildren (Id) ON DELETE SET NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS IX_NfcTags_Uid ON NfcTags (Uid);
+        CREATE TABLE IF NOT EXISTS HomeworkSessions (
+            Id INTEGER NOT NULL CONSTRAINT PK_HomeworkSessions PRIMARY KEY AUTOINCREMENT,
+            ChildId INTEGER NOT NULL,
+            LocalDate TEXT NOT NULL,
+            Status INTEGER NOT NULL,
+            StartedUtc TEXT NOT NULL,
+            EndedUtc TEXT NULL,
+            PausedSeconds INTEGER NOT NULL,
+            PauseStartedUtc TEXT NULL,
+            ActiveSeconds INTEGER NULL,
+            BudgetMinutesSnapshot INTEGER NOT NULL,
+            ApprovedBy TEXT NULL,
+            ApprovedUtc TEXT NULL,
+            AutoClosed INTEGER NOT NULL,
+            ParentAdjusted INTEGER NOT NULL,
+            Notes TEXT NULL,
+            CONSTRAINT FK_HomeworkSessions_HomeworkChildren_ChildId FOREIGN KEY (ChildId)
+                REFERENCES HomeworkChildren (Id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS IX_HomeworkSessions_ChildId_LocalDate
+            ON HomeworkSessions (ChildId, LocalDate);
+        CREATE TABLE IF NOT EXISTS HomeworkSettings (
+            Id INTEGER NOT NULL CONSTRAINT PK_HomeworkSettings PRIMARY KEY,
+            RolloverHourLocal INTEGER NOT NULL,
+            TimeZoneId TEXT NOT NULL,
+            DoubleTapCooldownSeconds INTEGER NOT NULL,
+            MinSessionMinutes INTEGER NOT NULL,
+            MaxSessionMinutes INTEGER NOT NULL,
+            AutoCloseTimeLocal TEXT NULL
+        );
+        INSERT OR IGNORE INTO HomeworkSettings
+            (Id, RolloverHourLocal, TimeZoneId, DoubleTapCooldownSeconds, MinSessionMinutes, MaxSessionMinutes, AutoCloseTimeLocal)
+            VALUES (1, 4, 'America/Chicago', 10, 2, 180, '21:00');
+    ");
 }
 
 if (app.Environment.IsDevelopment())
