@@ -1,0 +1,226 @@
+@using FamilyDashboard.Blazor.Models.Homework
+@inject HttpClient Http
+@inject IJSRuntime JsRuntime
+@implements IAsyncDisposable
+
+<div class="d-flex align-items-center gap-2 mb-2">
+    <h3 class="m-0">Homework</h3>
+    @if (_today is not null)
+    {
+        <span class="text-secondary">@_today.LocalDate</span>
+    }
+</div>
+
+@if (_today?.Children.Count == 0)
+{
+    <p>No children yet. Sign in as a parent to add the first child.</p>
+}
+
+<div class="d-flex flex-wrap gap-2">
+    @foreach (var c in _today?.Children ?? [])
+    {
+        <div class="border m-1 p-2" style="min-width: 200px; border-color: @c.Color">
+            <strong>
+                @if (c.Avatar is not null)
+                {
+                    <span class="me-1"><i class="fa-solid @c.Avatar" aria-hidden="true"></i></span>
+                }
+                @c.Name
+            </strong>
+            <div>@StatusLabel(c.Status)</div>
+            <div>@Format(c.LiveSeconds) of @c.BudgetMinutes min</div>
+            <div>Earned tonight: @c.EarnedMinutes min</div>
+            <button class="btn btn-sm btn-outline-secondary mt-1" @onclick="() => SimulateTapAsync(c.ChildId)">Simulate tap</button>
+            @if (_isParent)
+            {
+                @if (c.Status == "Running")
+                {
+                    <button class="btn btn-sm mt-1" @onclick="() => PauseAsync(c.ChildId)">Pause</button>
+                }
+                @if (c.Status == "Paused")
+                {
+                    <button class="btn btn-sm mt-1" @onclick="() => ResumeAsync(c.ChildId)">Resume</button>
+                }
+                @foreach (var id in c.PendingSessionIds)
+                {
+                    <button class="btn btn-sm btn-success mt-1" @onclick="() => ApproveAsync(id)">Approve</button>
+                    <button class="btn btn-sm btn-danger mt-1" @onclick="() => RejectAsync(id)">Reject</button>
+                }
+            }
+        </div>
+    }
+</div>
+
+@if (_toast is not null)
+{
+    <div class="alert alert-info mt-2">@_toast</div>
+}
+
+@if (_isParent && !_managing)
+{
+    <button class="btn btn-link" @onclick="() => _managing = true">Manage children</button>
+    <button class="btn btn-link" @onclick="SignOutAsync">Parent sign-out</button>
+}
+@if (_isParent && _managing)
+{
+    <HomeworkChildren @ref="_manager" OnChanged="RefreshAsync" OnClose="CloseManagerAsync" />
+}
+@if (!_isParent)
+{
+    <button class="btn btn-link" @onclick="() => _showParentLogin = !_showParentLogin">Parent sign-in</button>
+}
+@if (!_isParent && _showParentLogin)
+{
+    <div class="card p-3 mt-2" style="max-width: 28rem">
+        <p class="mb-2">Sign in to pause, approve, and manage children.</p>
+        <div class="mb-2">
+            <input class="form-control" placeholder="Username" @bind="_userName" />
+        </div>
+        <div class="mb-2">
+            <input class="form-control" placeholder="Password" type="password" @bind="_password" />
+        </div>
+        <div class="d-flex gap-2">
+            <button class="btn btn-primary" @onclick="LoginAsync">Sign In</button>
+            <button class="btn btn-secondary" @onclick="RegisterAsync">Register</button>
+        </div>
+        @if (_loginError is not null)
+        {
+            <p class="text-danger mt-2 mb-0">@_loginError</p>
+        }
+    </div>
+}
+
+@code {
+    private HomeworkTodayDto? _today;
+    private string? _toast;
+    private bool _isParent, _showParentLogin, _managing;
+    private string _userName = "", _password = "";
+    private string? _loginError;
+    private HomeworkChildren? _manager;
+    private DotNetObjectReference<Homework>? _self;
+    private PeriodicTimer? _poll;
+    private CancellationTokenSource? _pollCts;
+
+    private async Task CloseManagerAsync()
+    {
+        _managing = false;
+        await RefreshAsync();
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _self = DotNetObjectReference.Create(this);
+        await JsRuntime.InvokeVoidAsync("familyDashboard.setNfcCallback", _self);
+        await RefreshAsync();
+        _pollCts = new CancellationTokenSource();
+        _ = PollAsync(_pollCts.Token);
+    }
+
+    [JSInvokable]
+    public async Task OnNfcScan(string uid)
+    {
+        var result = await Http.PostAsJsonAsync("api/homework/tap", new { Uid = uid });
+        _toast = (await result.Content.ReadFromJsonAsync<TapResultDto>())?.Message;
+        if (_manager is not null) await _manager.RefreshRegistrationAsync();
+        await RefreshAsync();
+    }
+
+    private async Task SimulateTapAsync(int childId)
+    {
+        var result = await Http.PostAsJsonAsync("api/homework/simulate-tap", new { ChildId = childId });
+        _toast = (await result.Content.ReadFromJsonAsync<TapResultDto>())?.Message;
+        await RefreshAsync();
+    }
+
+    private Task PauseAsync(int childId) => ParentPostAsync($"api/homework/children/{childId}/pause");
+    private Task ResumeAsync(int childId) => ParentPostAsync($"api/homework/children/{childId}/resume");
+    private Task ApproveAsync(int sessionId) => ParentPostAsync($"api/homework/sessions/{sessionId}/approve");
+    private Task RejectAsync(int sessionId) => ParentPostAsync($"api/homework/sessions/{sessionId}/reject");
+
+    private async Task ParentPostAsync(string url)
+    {
+        await Http.PostAsJsonAsync(url, new { });
+        await RefreshAsync();
+    }
+
+    private async Task LoginAsync()
+    {
+        _loginError = null;
+        var response = await Http.PostAsJsonAsync("api/auth/login", new { UserName = _userName, Password = _password });
+        if (!response.IsSuccessStatusCode)
+        {
+            _loginError = "Invalid username or password.";
+            return;
+        }
+        _password = "";
+        _showParentLogin = false;
+        await RefreshAsync();
+    }
+
+    private async Task RegisterAsync()
+    {
+        _loginError = null;
+        var response = await Http.PostAsJsonAsync("api/auth/register", new { UserName = _userName, Password = _password });
+        if (!response.IsSuccessStatusCode)
+        {
+            _loginError = "Registration failed. Use a new username and a password of at least 8 characters.";
+            return;
+        }
+        _password = "";
+        _showParentLogin = false;
+        await RefreshAsync();
+    }
+
+    private async Task SignOutAsync()
+    {
+        await Http.PostAsync("api/auth/logout", content: null);
+        _managing = false;
+        await RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        _today = await Http.GetFromJsonAsync<HomeworkTodayDto>("api/homework/today");
+        var status = await Http.GetFromJsonAsync<HomeworkAuthStatusDto>("api/auth/status");
+        _isParent = status?.IsAuthenticated == true;
+        StateHasChanged();
+    }
+
+    private async Task PollAsync(CancellationToken ct)
+    {
+        _poll = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        try
+        {
+            while (await _poll.WaitForNextTickAsync(ct))
+                await InvokeAsync(RefreshAsync);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private static string StatusLabel(string status) => status switch
+    {
+        "Running" => "Homework in progress",
+        "Paused" => "Paused",
+        "PendingApproval" => "Waiting for a parent",
+        "Done" => "Done for today",
+        _ => "Not started"
+    };
+
+    private static string Format(int seconds)
+    {
+        var m = seconds / 60;
+        var s = seconds % 60;
+        return $"{m}:{s:00}";
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _pollCts?.Cancel();
+        _poll?.Dispose();
+        _pollCts?.Dispose();
+        try { await JsRuntime.InvokeVoidAsync("familyDashboard.clearNfcCallback"); } catch { }
+        _self?.Dispose();
+    }
+}

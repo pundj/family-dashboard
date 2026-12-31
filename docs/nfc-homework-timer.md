@@ -2,7 +2,7 @@
 
 This is the design and build plan for tap-to-start homework timers and earned screen/Wii time on [pundj/family-dashboard](https://github.com/pundj/family-dashboard). A child taps an NTAG215 card on a USB keyboard-wedge reader attached to the Raspberry Pi wall display. Homework minutes reduce that child's daily screen-time budget.
 
-This document is the plan only. Phase 1 code is a follow-up on the same branch.
+Phase 1, the no-hardware MVP, is implemented on this branch. Phase 2 and Phase 3 are still unbuilt.
 
 ## Contents
 
@@ -34,31 +34,31 @@ These repo facts were checked against `main` on Dec 31, 2026 (`main` was last pu
 - Existing endpoints are MVC controllers. `/api/me/smartthings/*` uses `[Authorize]`; `/api/calendar/preferences` is anonymous. `/api/auth/login`, `/api/auth/register`, `/api/auth/status` and `/api/auth/logout` already exist. Copy the sign-in form in `FamilyDashboard.Blazor/Modules/Tiles/SmartHome.razor`, which posts through `SmartThingsService` to `api/auth/login`.
 - The sidebar tabs live in `FamilyDashboard.Blazor/Pages/Index.razor`: Smart Home, Weather, Calendar, plus Settings. Each tab is a button with `ChangeTab`, a `tab-pane`, and entries in `IsTabAvailable`. `GetDefaultTab` currently prefers Smart Home, then Weather, then Calendar. `?tab=` already selects a tab, which is what the Pi kiosk URL uses. Tab content components live under `FamilyDashboard.Blazor/Modules/Tiles/`.
 - `FamilyDashboard.Blazor/src/js/index.js` is bundled by webpack into `FamilyDashboard.Blazor/wwwroot/dist/js/index.js` and exposes `window.familyDashboard`. The screensaver treats `keydown` as activity, but its dark overlay only wakes on a tap, Enter or Space. `resetInactivityTimer` and `wakeScreen` already exist in that file.
-- `FamilyDashboard.Tests` is an executable (`OutputType` is `Exe`) that uses a small in-repo xUnit look-alike (`Xunit.cs`). `Assert` has `True`, `False`, `Equal`, `NotNull`, `Empty`, `Single` and `Collection`, and there is no `Throws`. The project has no `Microsoft.NET.Test.Sdk` package, so run tests with `dotnet run --project FamilyDashboard.Tests`. `FamilyDashboard.Tests.csproj` currently has project references only; the homework tests need a direct `Microsoft.EntityFrameworkCore.Sqlite` package reference (the API already uses 10.0.2) so `UseSqlite` and `Microsoft.Data.Sqlite` compile.
+- `FamilyDashboard.Tests` is an executable (`OutputType` is `Exe`) that uses a small in-repo xUnit look-alike (`Xunit.cs`). `Assert` has `True`, `False`, `Equal`, `NotNull`, `Empty`, `Single` and `Collection`, and there is no `Throws`. The project has no `Microsoft.NET.Test.Sdk` package, so run tests with `dotnet run --project FamilyDashboard.Tests`. `FamilyDashboard.Tests.csproj` now references `Microsoft.EntityFrameworkCore.Sqlite` 10.0.2 so the homework tests can use in-memory SQLite. The in-repo runner creates a fresh test instance for each fact or theory row, matching xUnit isolation.
 
 
 ## Build order
 
-Checklist status as of Dec 31, 2026: nothing is built yet. This pull request adds the plan only.
+Checklist status as of Dec 31, 2026: Phase 1 is implemented. Phase 2 and Phase 3 are not.
 
 
 ### Phase 1: MVP without hardware
 
-- [ ] Add HomeworkChild (including optional avatar, draft and removal fields), NfcTag, HomeworkSession and HomeworkSettings entities
-- [ ] Register the DbSets and mappings in ApplicationDbContext
-- [ ] Create the tables at startup with CREATE TABLE IF NOT EXISTS, and seed the settings row
-- [ ] Add IHomeworkClock, HomeworkDay (4:00 AM Central rollover) and HomeworkService (tap state machine, earned time with partial minutes dropped, auto-close)
-- [ ] Add HomeworkController: tap, simulate-tap, today, and parent-only pause, resume, approve, reject and deactivate
-- [ ] Add parent-only HomeworkChildrenController: create a draft child, start and monitor card capture, test and save the card, edit, replace a lost card and remove a child
-- [ ] Capture real and simulated taps during the 30-second registration window without starting or stopping a timer, and reject already registered cards
-- [ ] Register HomeworkService and the singleton NfcEnrollmentState in Program.cs
-- [ ] Add the Homework tab and Homework.razor with per-child cards and a Simulate tap button
-- [ ] Add parent sign-in on the tab, reusing the Smart Home login pattern
-- [ ] Add HomeworkChildren.razor under Manage children: name and optional color or avatar, daily budget, tap the new card, test the card, save
-- [ ] Add edit, replace lost card and remove (keep history) to the same Manage children panel
-- [ ] Add the keyboard-wedge listener in `FamilyDashboard.Blazor/src/js/index.js` (harmless until a reader is plugged in)
-- [ ] Add a `Microsoft.EntityFrameworkCore.Sqlite` package reference to `FamilyDashboard.Tests`, add timer and onboarding tests to `HomeworkServiceTests`, and run `dotnet run --project FamilyDashboard.Tests`
-- [ ] Sign in as a parent and add the first child through the wizard using simulated taps, then try the whole flow locally
+- [x] Add HomeworkChild (including optional avatar, draft and removal fields), NfcTag, HomeworkSession and HomeworkSettings entities
+- [x] Register the DbSets and mappings in ApplicationDbContext
+- [x] Create the tables at startup with CREATE TABLE IF NOT EXISTS, and seed the settings row
+- [x] Add IHomeworkClock, HomeworkDay (4:00 AM Central rollover) and HomeworkService (tap state machine, earned time with partial minutes dropped, auto-close)
+- [x] Add HomeworkController: tap, simulate-tap, today, and parent-only pause, resume, approve, reject and deactivate
+- [x] Add parent-only HomeworkChildrenController: create a draft child, start and monitor card capture, test and save the card, edit, replace a lost card and remove a child
+- [x] Capture real and simulated taps during the 30-second registration window without starting or stopping a timer, and reject already registered cards
+- [x] Register HomeworkService and the singleton NfcEnrollmentState in Program.cs
+- [x] Add the Homework tab and Homework.razor with per-child cards and a Simulate tap button
+- [x] Add parent sign-in on the tab, reusing the Smart Home login pattern
+- [x] Add HomeworkChildren.razor under Manage children: name and optional color or avatar, daily budget, tap the new card, test the card, save
+- [x] Add edit, replace lost card and remove (keep history) to the same Manage children panel
+- [x] Add the keyboard-wedge listener in `FamilyDashboard.Blazor/src/js/index.js` (harmless until a reader is plugged in)
+- [x] Add a `Microsoft.EntityFrameworkCore.Sqlite` package reference to `FamilyDashboard.Tests`, add timer and onboarding tests to `HomeworkServiceTests`, and run `dotnet run --project FamilyDashboard.Tests`
+- [x] Sign in as a parent and add the first child through the wizard using simulated taps, then try the whole flow locally
 
 
 ### Phase 2: reader on the Pi
@@ -82,7 +82,7 @@ Checklist status as of Dec 31, 2026: nothing is built yet. This pull request add
 
 ## Phase 1, file by file
 
-The code below is a starting point written against the current repo. It has not been compiled.
+Phase 1 is implemented from this design. The snippets below remain the file-by-file reference; the live code is the source of truth if a detail drifted during implementation.
 
 
 ### How a tap flows

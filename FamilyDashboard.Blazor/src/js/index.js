@@ -353,6 +353,45 @@ function configureInactivityTimeout(timeoutMinutes) {
     }
 }
 
+const nfcMaxKeyGapMs = 50;
+const nfcMinLength = 4;
+let nfcBuffer = '';
+let nfcLastKeyTime = 0;
+let nfcDotNetRef = null;
+
+function isEditable(el) {
+    return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el?.isContentEditable;
+}
+
+function onNfcKeyDown(event) {
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    const now = performance.now();
+    const gap = now - nfcLastKeyTime;
+    nfcLastKeyTime = now;
+
+    if (event.key === 'Enter') {
+        const uid = nfcBuffer;
+        nfcBuffer = '';
+        if (uid.length >= nfcMinLength && gap <= nfcMaxKeyGapMs) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (inactivityOverlay?.classList.contains('is-visible')) {
+                wakeScreen();
+            } else {
+                resetInactivityTimer();
+            }
+            nfcDotNetRef?.invokeMethodAsync('OnNfcScan', uid).catch(() => {});
+        }
+        return;
+    }
+
+    if (event.key.length !== 1) return;
+    if (isEditable(document.activeElement) && gap > nfcMaxKeyGapMs) return;
+    nfcBuffer = gap <= nfcMaxKeyGapMs ? nfcBuffer + event.key : event.key;
+}
+
+document.addEventListener('keydown', onNfcKeyDown, { capture: true });
+
 window.familyDashboard = {
     getInactivityTimeoutMinutes: () => window.localStorage.getItem('inactivity_timeout_minutes'),
     getShowTopTiles: () => window.localStorage.getItem('show_top_tiles'),
@@ -457,6 +496,12 @@ window.familyDashboard = {
             updateScreensaverNextEventCountdown();
             screensaverNextEventCountdownIntervalId = window.setInterval(updateScreensaverNextEventCountdown, 1000);
         }
+    },
+    setNfcCallback: ref => {
+        nfcDotNetRef = ref;
+    },
+    clearNfcCallback: () => {
+        nfcDotNetRef = null;
     },
     disposeInactivityTimeout: () => {
         screensaverActivationCallback = undefined;
