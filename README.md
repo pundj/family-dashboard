@@ -83,6 +83,7 @@ The app will be available at http://localhost:7104 and persists API data in `Fam
 - **Random Quote/Joke** - Entertainment tiles with auto-refresh
 - **Auto-refresh** - Tiles automatically update at configured intervals
 - **Inactivity Screen Timeout** - A configurable screen-darkening timeout that wakes when the screen is touched
+- **NFC homework timer (planned)** - Tap-to-start homework timers and earned screen time. See the [design and build plan](docs/nfc-homework-timer.md).
 
 ## Configuration
 
